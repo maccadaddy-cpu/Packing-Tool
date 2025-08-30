@@ -1,0 +1,125 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Packing & Inventory Generator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body { font-family: Arial, sans-serif; padding: 40px; max-width: 800px; margin: auto; }
+    h1 { color: #2c3e50; }
+    button { margin: 10px 10px 10px 0; padding: 10px 20px; font-size: 16px; }
+    .output a { display: block; margin: 8px 0; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/docx/7.7.0/docx.umd.min.js"></script>
+</head>
+<body>
+  <h1>Packing List & Inventory Generator</h1>
+  <p>Upload your Excel FF&E file below to generate Word (.docx) files for each location.</p>
+  <input type="file" id="upload" accept=".xlsx" />
+  <div>
+    <button onclick="generatePacking()">📦 Generate Packing Lists</button>
+    <button onclick="generateInventory()">📋 Generate Inventory List</button>
+  </div>
+  <div class="output" id="output"></div>
+
+  <script>
+    let workbookData = null;
+
+    document.getElementById("upload").addEventListener("change", function(e) {
+      const reader = new FileReader();
+      reader.onload = function(event) {
+        const data = new Uint8Array(event.target.result);
+        const workbook = XLSX.read(data, { type: "array" });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        workbookData = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+        document.getElementById("output").innerHTML = "✅ File loaded successfully.";
+      };
+      reader.readAsArrayBuffer(e.target.files[0]);
+    });
+
+    async function generatePacking() {
+      if (!workbookData) return alert("Please upload a spreadsheet first.");
+      const { Document, Packer, Paragraph } = window.docx;
+      const grouped = {};
+
+      workbookData.forEach(row => {
+        const item = row["Item Description"]?.trim();
+        const qty = parseInt(row["Quantity"]);
+        const from = row["Location"]?.trim();
+        const dests = row["Final Location"]?.split("/") || [];
+
+        if (!item || !qty || !from || !dests.length) return;
+        if (!grouped[from]) grouped[from] = {};
+        if (!grouped[from][item]) grouped[from][item] = [];
+
+        dests.forEach(dest => {
+          const match = dest.trim().match(/(.*?)\s*[xX]\s*(\d+)/);
+          if (match) {
+            grouped[from][item].push(`• ☐ ${match[1].trim()} x ${match[2]}`);
+          }
+        });
+      });
+
+      const output = document.getElementById("output");
+      output.innerHTML = "<h3>Packing Lists:</h3>";
+
+      for (const [from, items] of Object.entries(grouped)) {
+        const doc = new Document({
+          sections: [{
+            children: [
+              new Paragraph({ text: `Packing List – From: ${from}`, heading: "Heading1" }),
+              ...Object.entries(items).flatMap(([item, destinations]) => [
+                new Paragraph(item),
+                ...destinations.map(text => new Paragraph(text))
+              ])
+            ]
+          }]
+        });
+
+        const blob = await Packer.toBlob(doc);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `Packing_List_FROM_${from.replace(/[^a-z0-9]/gi, "_")}.docx`;
+        link.textContent = `⬇️ Packing List – From: ${from}`;
+        output.appendChild(link);
+      }
+    }
+
+    async function generateInventory() {
+      if (!workbookData) return alert("Please upload a spreadsheet first.");
+      const { Document, Packer, Paragraph } = window.docx;
+      const grouped = {};
+
+      workbookData.forEach(row => {
+        const item = row["Item Description"]?.trim();
+        const qty = parseInt(row["Quantity"]);
+        const loc = row["Location"]?.trim();
+        if (!item || !qty || !loc) return;
+        if (!grouped[loc]) grouped[loc] = {};
+        if (!grouped[loc][item]) grouped[loc][item] = 0;
+        grouped[loc][item] += qty;
+      });
+
+      const children = [new Paragraph({ text: "Combined Inventory List", heading: "Heading1" })];
+      for (const [loc, items] of Object.entries(grouped)) {
+        children.push(new Paragraph({ text: `Location: ${loc}`, heading: "Heading2" }));
+        for (const [item, qty] of Object.entries(items)) {
+          children.push(new Paragraph(`${item} – Qty: ${qty}`));
+        }
+      }
+
+      const doc = new Document({ sections: [{ children }] });
+      const blob = await Packer.toBlob(doc);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Combined_Inventory_List.docx";
+      link.textContent = "⬇️ Combined Inventory List";
+      document.getElementById("output").appendChild(link);
+    }
+  </script>
+</body>
+</html>
